@@ -1,0 +1,15 @@
+build/
+build-*/
+cmake-build-*/
+.DS_Store
+*.db
+*.db-wal
+*.db-shm
+*.o
+*.a
+.vscode/
+.idea/
+compile_commands.json
+.cache/
+
+# MacSentinel state lives in ~/Library/Application Support/MacSentinel, never in the repo.

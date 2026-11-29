@@ -9,21 +9,22 @@
 namespace {
 
 NSString* ns(const std::string& value) {
-    return [NSString stringWithUTF8String:value.c_str()];
+    return [NSString stringWithUTF8String:value.c_str()] ?: @"";
 }
 
 }  // namespace
 
 @interface SentinelStatusBarImpl : NSObject <NSMenuDelegate>
 @property (nonatomic, strong) NSStatusItem* item;
-@property (nonatomic, strong) NSPanel* panel;
-@property (nonatomic, strong) NSTextView* textView;
 @property (nonatomic, strong) NSPanel* criticalPanel;
 @property (nonatomic, strong) NSTextField* criticalTitleLabel;
 @property (nonatomic, strong) NSTextField* criticalSummaryLabel;
 @property (nonatomic, strong) NSTextView* criticalTextView;
-@property (nonatomic, copy) NSArray<NSString*>* (^recentProvider)(void);
-@property (nonatomic, copy) NSString* (^logProvider)(void);
+@property (nonatomic, copy) NSString* (^summaryProvider)(void);
+@property (nonatomic, copy) NSArray<NSDictionary*>* (^recentProvider)(void);
+@property (nonatomic, copy) void (^openHandler)(void);
+@property (nonatomic, copy) void (^ackHandler)(void);
+@property (nonatomic, copy) void (^eventHandler)(int64_t);
 @property (nonatomic, copy) void (^quitHandler)(void);
 - (void)showCriticalAlert:(const sentinel::AlertEvent*)event;
 @end
@@ -39,34 +40,6 @@ NSString* ns(const std::string& value) {
         _item.menu = menu;
     }
     return self;
-}
-
-- (void)showLog:(id)sender {
-    (void)sender;
-    NSString* text = self.logProvider ? self.logProvider() : @"";
-    if (!self.panel) {
-        self.panel = [[NSPanel alloc]
-            initWithContentRect:NSMakeRect(0, 0, 760, 500)
-                      styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
-                                 NSWindowStyleMaskResizable)
-                        backing:NSBackingStoreBuffered
-                          defer:NO];
-        self.panel.title = @"MacSentinel — Recent Events";
-        NSScrollView* scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 760, 500)];
-        scroll.hasVerticalScroller = YES;
-        scroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-        NSTextView* text_view = [[NSTextView alloc] initWithFrame:scroll.contentView.bounds];
-        text_view.editable = NO;
-        text_view.font = [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];
-        text_view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-        scroll.documentView = text_view;
-        self.panel.contentView = scroll;
-        self.textView = text_view;
-        [self.panel center];
-    }
-    self.textView.string = text;
-    [self.panel makeKeyAndOrderFront:nil];
-    [NSApp activateIgnoringOtherApps:YES];
 }
 
 - (void)dismissCritical:(id)sender {
@@ -170,6 +143,20 @@ NSString* ns(const std::string& value) {
     [NSApp activateIgnoringOtherApps:YES];
 }
 
+- (void)openDashboard:(id)sender {
+    (void)sender;
+    if (self.openHandler) self.openHandler();
+}
+
+- (void)acknowledgeAlerts:(id)sender {
+    (void)sender;
+    if (self.ackHandler) self.ackHandler();
+}
+
+- (void)openRecent:(NSMenuItem*)sender {
+    if (self.eventHandler) self.eventHandler(sender.tag);
+}
+
 - (void)quit:(id)sender {
     (void)sender;
     if (self.quitHandler) self.quitHandler();
@@ -178,19 +165,15 @@ NSString* ns(const std::string& value) {
 
 - (void)menuNeedsUpdate:(NSMenu*)menu {
     [menu removeAllItems];
-    self.item.button.title = @"🛡";
-    self.item.button.toolTip = nil;
 
-    NSArray<NSString*>* recent = self.recentProvider ? self.recentProvider() : @[];
-
-    NSMenuItem* header = [[NSMenuItem alloc]
-        initWithTitle:[NSString stringWithFormat:@"MacSentinel — %lu recent", (unsigned long)recent.count]
-               action:nil
-        keyEquivalent:@""];
+    NSString* summary = self.summaryProvider ? self.summaryProvider() : @"MacSentinel";
+    NSMenuItem* header =
+        [[NSMenuItem alloc] initWithTitle:summary action:nil keyEquivalent:@""];
     header.enabled = NO;
     [menu addItem:header];
     [menu addItem:[NSMenuItem separatorItem]];
 
+    NSArray<NSDictionary*>* recent = self.recentProvider ? self.recentProvider() : @[];
     if (recent.count == 0) {
         NSMenuItem* empty = [[NSMenuItem alloc] initWithTitle:@"No events yet"
                                                        action:nil
@@ -198,19 +181,29 @@ NSString* ns(const std::string& value) {
         empty.enabled = NO;
         [menu addItem:empty];
     }
-    for (NSString* line in recent) {
-        NSMenuItem* entry = [[NSMenuItem alloc] initWithTitle:line action:nil keyEquivalent:@""];
-        entry.enabled = NO;
-        [menu addItem:entry];
+    for (NSDictionary* entry in recent) {
+        NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:entry[@"line"]
+                                                      action:@selector(openRecent:)
+                                               keyEquivalent:@""];
+        item.tag = [entry[@"id"] longValue];
+        item.target = self;
+        [menu addItem:item];
     }
 
     [menu addItem:[NSMenuItem separatorItem]];
-    NSMenuItem* open = [[NSMenuItem alloc] initWithTitle:@"Open Recent Events…"
-                                                  action:@selector(showLog:)
-                                           keyEquivalent:@""];
+    NSMenuItem* open = [[NSMenuItem alloc] initWithTitle:@"Open MacSentinel…"
+                                                  action:@selector(openDashboard:)
+                                           keyEquivalent:@"o"];
     open.target = self;
     [menu addItem:open];
 
+    NSMenuItem* ack = [[NSMenuItem alloc] initWithTitle:@"Acknowledge Alerts"
+                                                 action:@selector(acknowledgeAlerts:)
+                                          keyEquivalent:@""];
+    ack.target = self;
+    [menu addItem:ack];
+
+    [menu addItem:[NSMenuItem separatorItem]];
     NSMenuItem* quit = [[NSMenuItem alloc] initWithTitle:@"Quit MacSentinel"
                                                   action:@selector(quit:)
                                            keyEquivalent:@"q"];
@@ -235,17 +228,40 @@ StatusBar::~StatusBar() {
     delete impl_;
 }
 
-void StatusBar::set_recent_provider(std::function<std::vector<std::string>()> provider) {
-    impl_->bar.recentProvider = ^NSArray<NSString*>* {
-        NSMutableArray<NSString*>* lines = [NSMutableArray array];
-        for (const std::string& line : provider()) [lines addObject:ns(line)];
-        return lines;
+void StatusBar::set_summary_provider(std::function<std::string()> provider) {
+    impl_->bar.summaryProvider = ^NSString* {
+        return ns(provider());
     };
 }
 
-void StatusBar::set_log_provider(std::function<std::string()> provider) {
-    impl_->bar.logProvider = ^NSString* {
-        return ns(provider());
+void StatusBar::set_recent_provider(std::function<std::vector<RecentItem>()> provider) {
+    impl_->bar.recentProvider = ^NSArray<NSDictionary*>* {
+        NSMutableArray<NSDictionary*>* items = [NSMutableArray array];
+        for (const RecentItem& item : provider()) {
+            [items addObject:@{
+                @"id" : @(item.id),
+                @"line" : ns(item.line),
+            }];
+        }
+        return items;
+    };
+}
+
+void StatusBar::set_on_open(std::function<void()> handler) {
+    impl_->bar.openHandler = ^{
+        if (handler) handler();
+    };
+}
+
+void StatusBar::set_on_ack(std::function<void()> handler) {
+    impl_->bar.ackHandler = ^{
+        if (handler) handler();
+    };
+}
+
+void StatusBar::set_on_event(std::function<void(int64_t)> handler) {
+    impl_->bar.eventHandler = ^(int64_t event_id) {
+        if (handler) handler(event_id);
     };
 }
 
@@ -256,8 +272,13 @@ void StatusBar::set_on_quit(std::function<void()> handler) {
 }
 
 void StatusBar::note_event(const AlertEvent& event) {
-    impl_->bar.item.button.title = @"🛡•";
+    impl_->bar.item.button.title = is_critical_alert(event) ? @"🛡⚠" : @"🛡•";
     impl_->bar.item.button.toolTip = ns(event.summary);
+}
+
+void StatusBar::clear_badge() {
+    impl_->bar.item.button.title = @"🛡";
+    impl_->bar.item.button.toolTip = nil;
 }
 
 void StatusBar::show_critical_alert(const AlertEvent& event) {

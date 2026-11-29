@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace sentinel {
 
@@ -46,6 +47,7 @@ struct BinaryIdentity {
 };
 
 struct AlertEvent {
+    int64_t id = 0;  // set when read back from the store
     int64_t timestamp_unix = 0;
     AlertKind kind = AlertKind::NetOutgoing;
     int32_t pid = 0;
@@ -53,6 +55,42 @@ struct AlertEvent {
     std::string title;
     std::string summary;
     std::string details;
+};
+
+struct SocketEndpoint {
+    int32_t pid = 0;
+    std::string exe_path;
+    std::string local_ip;
+    std::string remote_ip;
+    uint16_t local_port = 0;
+    uint16_t remote_port = 0;
+    bool listening = false;
+    bool tcp = true;
+};
+
+// One live process observed by the network sweep.
+struct RunningProcess {
+    int32_t pid = 0;
+    int32_t ppid = 0;
+    std::string parent_name;
+    BinaryIdentity identity;
+    int open_connections = 0;
+    int listening_ports = 0;
+};
+
+// One live socket plus the process that owns it.
+struct ActiveSocket {
+    SocketEndpoint endpoint;
+    int32_t ppid = 0;
+    BinaryIdentity identity;
+};
+
+// Immutable view of "what is running and talking right now", rebuilt by the
+// existing 2 s sweep. Deriving the dashboard from this keeps sensors untouched.
+struct LiveSnapshot {
+    int64_t captured_unix = 0;
+    std::vector<RunningProcess> processes;
+    std::vector<ActiveSocket> sockets;
 };
 
 // Alerts that should be surfaced urgently. Derived, never stored.

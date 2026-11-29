@@ -1,5 +1,6 @@
 #pragma once
 
+#include <mutex>
 #include <string>
 #include <unordered_map>
 
@@ -24,6 +25,8 @@ private:
         int64_t size = 0;
         BinaryIdentity identity;
     };
+    // inspect() runs on the canary thread and the engine queue.
+    std::mutex mutex_;
     std::unordered_map<std::string, CacheEntry> cache_;
     static constexpr size_t kMaxEntries = 512;
 };

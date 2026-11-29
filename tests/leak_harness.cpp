@@ -14,6 +14,8 @@
 #include "core/engine.hpp"
 #include "core/fs_watcher.hpp"
 #include "core/net_monitor.hpp"
+#include "core/persistence.hpp"
+#include "core/posture.hpp"
 #include "core/store.hpp"
 #include "test_framework.hpp"
 
@@ -56,6 +58,8 @@ int main() {
 
             sentinel::DnsTrustMonitor::read_current_dns();
             sentinel::DnsTrustMonitor::system_keychain_hash();
+            sentinel::collect_guarded_items(store, inspector, {dir});
+            sentinel::collect_posture(false, true);
         }
 
         dispatch_queue_t queue = dispatch_queue_create("local.sentinel.leak", DISPATCH_QUEUE_SERIAL);
@@ -82,6 +86,10 @@ int main() {
         engine.start([](const sentinel::AlertEvent&) {});
         std::this_thread::sleep_for(std::chrono::milliseconds(2500));
         engine.stop();
+        if (!engine.live_snapshot()) {
+            std::fprintf(stderr, "leak harness: no live snapshot\n");
+            return 1;
+        }
     }
 
     std::fprintf(stdout, "leak harness done\n");

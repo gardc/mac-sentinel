@@ -126,19 +126,74 @@ void NetMonitor::scan_once(bool seed_baseline_only,
         }
     }
 
+    auto snapshot = std::make_shared<LiveSnapshot>();
+    snapshot->captured_unix = now_unix();
+    snapshot->processes.reserve(pids.size());
+
     for (pid_t pid : pids) {
-        scan_pid(pid, seed_baseline_only, emit);
+        const ProcCacheEntry* proc = process_info(pid);
+        if (!proc || proc->identity.exe_path.empty()) continue;
+        RunningProcess process;
+        process.pid = pid;
+        process.ppid = proc->ppid;
+        process.identity = proc->identity;
+        snapshot->processes.push_back(std::move(process));
+        scan_pid_internal(pid, seed_baseline_only, emit, snapshot.get());
     }
+
+    std::map<pid_t, size_t> by_pid;
+    for (size_t i = 0; i < snapshot->processes.size(); ++i) {
+        by_pid[snapshot->processes[i].pid] = i;
+    }
+    for (const ActiveSocket& socket : snapshot->sockets) {
+        auto it = by_pid.find(socket.endpoint.pid);
+        if (it == by_pid.end()) continue;
+        if (socket.endpoint.listening) {
+            ++snapshot->processes[it->second].listening_ports;
+        } else {
+            ++snapshot->processes[it->second].open_connections;
+        }
+    }
+    for (RunningProcess& process : snapshot->processes) {
+        auto parent = by_pid.find(process.ppid);
+        if (parent != by_pid.end()) {
+            process.parent_name =
+                display_name(snapshot->processes[parent->second].identity.exe_path);
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(snapshot_mutex_);
+        snapshot_ = std::move(snapshot);
+    }
+}
+
+std::shared_ptr<const LiveSnapshot> NetMonitor::latest_snapshot() const {
+    std::lock_guard<std::mutex> lock(snapshot_mutex_);
+    return snapshot_;
 }
 
 void NetMonitor::scan_pid(pid_t pid, bool seed_baseline_only,
                           const std::function<void(const AlertEvent&)>& emit) {
+    scan_pid_internal(pid, seed_baseline_only, emit, nullptr);
+}
+
+void NetMonitor::scan_pid_internal(pid_t pid, bool seed_baseline_only,
+                                   const std::function<void(const AlertEvent&)>& emit,
+                                   LiveSnapshot* snapshot) {
     if (pid <= 0) return;
     const ProcCacheEntry* proc = process_info(pid);
     if (!proc || proc->identity.exe_path.empty()) return;
 
     {
         for (const SocketEndpoint& endpoint : endpoints_for_pid(pid)) {
+            if (snapshot) {
+                ActiveSocket active;
+                active.endpoint = endpoint;
+                active.ppid = proc->ppid;
+                active.identity = proc->identity;
+                snapshot->sockets.push_back(std::move(active));
+            }
             if (endpoint.listening) {
                 if (endpoint.local_port == 0) continue;
                 const std::string key =

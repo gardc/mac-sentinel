@@ -57,7 +57,7 @@ void Engine::tick(void* context) {
 }
 
 void Engine::start(Callback on_alert) {
-    if (queue_) return;
+    if (running_.exchange(true)) return;
     callback_ = std::move(on_alert);
     queue_ = dispatch_queue_create("local.sentinel.engine", DISPATCH_QUEUE_SERIAL);
     dispatch_queue_set_specific(queue_, &kQueueKey, this, nullptr);
@@ -74,6 +74,14 @@ void Engine::start(Callback on_alert) {
     dns_.start(queue_);
     canary_.start(default_canary_path(), queue_);
 
+    // Populate the network snapshot right away instead of waiting one tick.
+    dispatch_async_f(queue_, this, [](void* context) {
+        auto* self = static_cast<Engine*>(context);
+        if (!self->running_) return;
+        self->net_.scan_once(false, [self](const AlertEvent& event) { self->emit(event); });
+        self->refresh_overview_now();
+    });
+
     timer_ = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue_);
     dispatch_source_set_timer(timer_,
                               dispatch_time(DISPATCH_TIME_NOW, kScanIntervalSeconds * NSEC_PER_SEC),
@@ -85,6 +93,7 @@ void Engine::start(Callback on_alert) {
 }
 
 void Engine::stop() {
+    running_ = false;
     if (timer_) {
         dispatch_source_cancel(timer_);
         dispatch_release(timer_);
@@ -108,6 +117,77 @@ void Engine::stop() {
 
 void Engine::scan_network_now() {
     net_.scan_once(false, [this](const AlertEvent& event) { emit(event); });
+}
+
+std::shared_ptr<const std::vector<GuardedItem>> Engine::guarded_snapshot() const {
+    std::lock_guard<std::mutex> lock(overview_mutex_);
+    return guarded_;
+}
+
+std::shared_ptr<const PostureSnapshot> Engine::posture_snapshot() const {
+    std::lock_guard<std::mutex> lock(overview_mutex_);
+    return posture_;
+}
+
+void Engine::refresh_overview_now() {
+    auto guarded = std::make_shared<std::vector<GuardedItem>>(
+        collect_guarded_items(store_, inspector_));
+    auto posture = std::make_shared<PostureSnapshot>(
+        collect_posture(canary_.active(), store_.get_meta("baseline_done") == "1"));
+    std::lock_guard<std::mutex> lock(overview_mutex_);
+    guarded_ = std::move(guarded);
+    posture_ = std::move(posture);
+}
+
+void Engine::refresh_overview_async(std::function<void()> on_done) {
+    if (!running_) {
+        refresh_overview_now();
+        if (on_done) on_done();
+        return;
+    }
+    struct Context {
+        Engine* self;
+        std::function<void()> done;
+    };
+    auto* context = new Context{this, std::move(on_done)};
+    dispatch_async_f(queue_, context, [](void* raw) {
+        auto* ctx = static_cast<Context*>(raw);
+        if (ctx->self->running_) {
+            ctx->self->refresh_overview_now();
+            if (ctx->done) ctx->done();
+        }
+        delete ctx;
+    });
+}
+
+void Engine::rebaseline_now() {
+    store_.clear_baselines();
+    net_.scan_once(true, [](const AlertEvent&) {});
+    fs_.seed_paths(default_watch_paths());
+    dns_.poll_now();
+    store_.set_meta("baseline_done", "1");
+    refresh_overview_now();
+}
+
+void Engine::rebaseline(std::function<void()> on_done) {
+    if (!running_) {
+        rebaseline_now();
+        if (on_done) on_done();
+        return;
+    }
+    struct Context {
+        Engine* self;
+        std::function<void()> done;
+    };
+    auto* context = new Context{this, std::move(on_done)};
+    dispatch_async_f(queue_, context, [](void* raw) {
+        auto* ctx = static_cast<Context*>(raw);
+        if (ctx->self->running_) {
+            ctx->self->rebaseline_now();
+            if (ctx->done) ctx->done();
+        }
+        delete ctx;
+    });
 }
 
 }  // namespace sentinel

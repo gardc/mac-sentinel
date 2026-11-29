@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -12,19 +14,9 @@
 
 namespace sentinel {
 
-struct SocketEndpoint {
-    pid_t pid = 0;
-    std::string exe_path;
-    std::string local_ip;
-    std::string remote_ip;
-    uint16_t local_port = 0;
-    uint16_t remote_port = 0;
-    bool listening = false;
-    bool tcp = true;
-};
-
 // Enumerates open sockets through libproc (same kernel data `nettop` uses),
-// alerts once per new (binary, destination) pair and once per new listener.
+// alerts once per new (binary, destination) pair and once per new listener,
+// and publishes a LiveSnapshot of the current sweep for the dashboard.
 class NetMonitor {
 public:
     NetMonitor(Store& store, CodeSignInspector& inspector);
@@ -39,6 +31,9 @@ public:
     // Test hook: sockets owned by a single pid.
     std::vector<SocketEndpoint> endpoints_for_pid(pid_t pid);
 
+    // Latest published sweep, or null before the first scan_once().
+    std::shared_ptr<const LiveSnapshot> latest_snapshot() const;
+
 private:
     struct ProcCacheEntry {
         uint64_t start_sec = 0;
@@ -47,10 +42,15 @@ private:
     };
 
     const ProcCacheEntry* process_info(pid_t pid);
+    void scan_pid_internal(pid_t pid, bool seed_baseline_only,
+                           const std::function<void(const AlertEvent&)>& emit,
+                           LiveSnapshot* snapshot);
 
     Store& store_;
     CodeSignInspector& inspector_;
     std::map<pid_t, ProcCacheEntry> procs_;
+    mutable std::mutex snapshot_mutex_;
+    std::shared_ptr<const LiveSnapshot> snapshot_;
 };
 
 }  // namespace sentinel

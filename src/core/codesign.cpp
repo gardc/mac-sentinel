@@ -61,6 +61,8 @@ BinaryIdentity CodeSignInspector::inspect(const std::string& path) {
     struct stat st {};
     if (::stat(path.c_str(), &st) != 0) return identity;
 
+    std::lock_guard<std::mutex> lock(mutex_);
+
     auto cached = cache_.find(path);
     if (cached != cache_.end()) {
         const CacheEntry& entry = cached->second;

@@ -30,6 +30,11 @@ public:
     void record_event(const AlertEvent& event);
     std::vector<AlertEvent> recent_events(int limit);
     int64_t event_count();
+    int64_t latest_event_id();
+
+    // Drops the de-duplication keys and file/DNS baselines so the next sweep
+    // re-seeds silently. The alert history and last-ack pointer are kept.
+    void clear_baselines();
 
     // Free-form small state (file baselines, dns baseline, flags).
     std::string get_meta(const std::string& key);

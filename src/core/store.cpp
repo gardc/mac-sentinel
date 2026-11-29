@@ -129,18 +129,19 @@ std::vector<AlertEvent> Store::recent_events(int limit) {
     std::lock_guard<std::mutex> lock(mutex_);
     std::vector<AlertEvent> out;
     Stmt stmt(db_,
-              "SELECT ts, kind, pid, ppid, title, summary, details FROM events"
+              "SELECT id, ts, kind, pid, ppid, title, summary, details FROM events"
               " ORDER BY id DESC LIMIT ?;");
     sqlite3_bind_int(stmt.stmt, 1, limit);
     while (sqlite3_step(stmt.stmt) == SQLITE_ROW) {
         AlertEvent event;
-        event.timestamp_unix = sqlite3_column_int64(stmt.stmt, 0);
-        event.kind = static_cast<AlertKind>(sqlite3_column_int(stmt.stmt, 1));
-        event.pid = sqlite3_column_int(stmt.stmt, 2);
-        event.ppid = sqlite3_column_int(stmt.stmt, 3);
-        const auto* title = reinterpret_cast<const char*>(sqlite3_column_text(stmt.stmt, 4));
-        const auto* summary = reinterpret_cast<const char*>(sqlite3_column_text(stmt.stmt, 5));
-        const auto* details = reinterpret_cast<const char*>(sqlite3_column_text(stmt.stmt, 6));
+        event.id = sqlite3_column_int64(stmt.stmt, 0);
+        event.timestamp_unix = sqlite3_column_int64(stmt.stmt, 1);
+        event.kind = static_cast<AlertKind>(sqlite3_column_int(stmt.stmt, 2));
+        event.pid = sqlite3_column_int(stmt.stmt, 3);
+        event.ppid = sqlite3_column_int(stmt.stmt, 4);
+        const auto* title = reinterpret_cast<const char*>(sqlite3_column_text(stmt.stmt, 5));
+        const auto* summary = reinterpret_cast<const char*>(sqlite3_column_text(stmt.stmt, 6));
+        const auto* details = reinterpret_cast<const char*>(sqlite3_column_text(stmt.stmt, 7));
         event.title = title ? title : "";
         event.summary = summary ? summary : "";
         event.details = details ? details : "";
@@ -154,6 +155,21 @@ int64_t Store::event_count() {
     Stmt stmt(db_, "SELECT COUNT(*) FROM events;");
     if (sqlite3_step(stmt.stmt) != SQLITE_ROW) return 0;
     return sqlite3_column_int64(stmt.stmt, 0);
+}
+
+int64_t Store::latest_event_id() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    Stmt stmt(db_, "SELECT COALESCE(MAX(id), 0) FROM events;");
+    if (sqlite3_step(stmt.stmt) != SQLITE_ROW) return 0;
+    return sqlite3_column_int64(stmt.stmt, 0);
+}
+
+void Store::clear_baselines() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    Stmt seen(db_, "DELETE FROM seen_keys;");
+    sqlite3_step(seen.stmt);
+    Stmt meta(db_, "DELETE FROM meta WHERE key != 'last_ack_event_id';");
+    sqlite3_step(meta.stmt);
 }
 
 std::string Store::get_meta(const std::string& key) {

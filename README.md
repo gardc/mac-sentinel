@@ -1,11 +1,14 @@
 # MacSentinel
 
-Observe-only tripwire for macOS. It reports new outgoing connections, new
-listening ports, login-item and shell-config changes, DNS changes and system
-trust-store changes. It never kills, freezes or blocks anything: no root, no
-kernel extension, no Apple-granted entitlements, no third-party libraries.
-C++20 core in `src/core` (libproc, FSEvents, Security, SystemConfiguration,
-system SQLite), roughly 450 lines of Objective-C++ AppKit in `src/app`.
+Observe-only tripwire and system overview for macOS. It reports new outgoing
+connections, new listening ports, login-item and shell-config changes, DNS
+changes and system trust-store changes, and shows what is running, talking and
+persisting on your Mac right now. It never kills, freezes or blocks anything:
+no root, no kernel extension, no Apple-granted entitlements, no third-party
+libraries. C++20 core in `src/core` (libproc, FSEvents, Security,
+SystemConfiguration, system SQLite), Objective-C++ AppKit in `src/app`.
+
+![MacSentinel dashboard: overview, security posture and recent activity](docs/dashboard-overview.png)
 
 ## Requirements
 
@@ -22,10 +25,33 @@ open build-rel/MacSentinel.app
 ```
 
 The bundle is ad-hoc signed in a post-build step (`codesign --force --sign -`).
-`open` starts it as a menu-bar app; the icon is 🛡.
+`open` brings up the dashboard; the 🛡 icon stays in the menu bar when the
+window is closed. Re-opening the app (Finder, Spotlight, Dock) reopens the
+dashboard.
 
 First launch seeds a baseline — running binaries and sockets, current file
 hashes, DNS servers, keychain hash — then sets `baseline_done` and stays quiet.
+
+## Dashboard
+
+Five views, driven by the same data the tripwires already collect. Everything
+is inspect-only: reveal in Finder, copy SHA-256/details, acknowledge. No
+process is ever signalled.
+
+| View | Answers | Contents |
+| --- | --- | --- |
+| Overview | "Is anything wrong?" | Status banner + Acknowledge, live cards (connections/apps/listeners, unsigned processes, startup items, alerts/24h), Mac security posture (SIP, Gatekeeper, FileVault, firewall + stealth, DNS, canary), recent activity, reset & re-baseline |
+| Network | "What is talking or listening?" | Live sockets grouped by app, trust badge (Apple / Signed / Unsigned), direction, `ip:port` both ends, protocol, pid. Filters: All / Outgoing / Listening / Unsigned Only |
+| Processes | "What code is running?" | User-visible processes with parent, open connections, listeners and executable path. Defaults to Unsigned / Ad-hoc |
+| Startup & Files | "What survives a reboot?" | LaunchAgents/Daemons plus guarded configs, parsed plist `Label`/`Program(Arguments)`, target-binary signature, baseline status (Matched / Modified / Missing target) |
+| Timeline | "What changed?" | The pruned alert history with severity, category, title, summary. Filters: All / Critical / Network / Files & Startup / DNS & Trust |
+
+The menu bar shows a live summary, the five most recent events (click to jump
+to the timeline) and acknowledgements. Critical alerts keep their floating
+panel and alarm.
+
+`Acknowledge` stores `last_ack_event_id`; unread state is derived from it, so
+there is no second copy of that fact.
 
 ## What it watches
 
@@ -63,6 +89,9 @@ Reset the baseline — the next launch re-seeds silently:
 rm -rf "$HOME/Library/Application Support/MacSentinel"
 ```
 
+Or use **Reset & Re-baseline…** in the dashboard, which silently re-seeds
+connections, file hashes, DNS and trust state and keeps the alert history.
+
 Query it while running (`kind` is 0 `net_out`, 1 `net_listen`, 2
 `startup_file`, 3 `config_file`, 4 `dns`, 5 `trust_store`, 6 `canary`):
 
@@ -89,6 +118,12 @@ ctest --test-dir build-rel --output-on-failure
 cmake -B build-asan -DCMAKE_BUILD_TYPE=Debug -DSENTINEL_SANITIZE=ON
 cmake --build build-asan -j && ./build-asan/sentinel_tests
 MallocStackLogging=1 /usr/bin/leaks --atExit -- ./build-rel/sentinel_leak_harness
+
+# GUI smoke check: renders every tab headlessly, prints row counts, exits.
+# Add SENTINEL_SMOKE_SHOTS=<dir> to also write one PNG per tab; set
+# SENTINEL_SMOKE_APPEARANCE=light|dark to pin the appearance.
+SENTINEL_DISABLE_CANARY=1 SENTINEL_SMOKE_TEST=1 \
+  ./build-rel/MacSentinel.app/Contents/MacOS/MacSentinel
 ```
 
 ## Limits
@@ -102,6 +137,8 @@ MallocStackLogging=1 /usr/bin/leaks --atExit -- ./build-rel/sentinel_leak_harnes
   tells you after the read.
 - Readers owned by a different uid cannot be attributed via `libproc`
   (`proc_pidfdinfo` permission).
+- Posture is best-effort and read-only: values can be `Unknown` when a plist is
+  missing, and nothing is ever changed or prompted for.
 - No packet filtering and no pre-exec blocking. That needs EndpointSecurity /
   NetworkExtension entitlements or disabled SIP.
 

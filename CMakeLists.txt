@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(MacSentinel VERSION 0.1.0 LANGUAGES CXX OBJCXX)
+project(MacSentinel VERSION 0.2.0 LANGUAGES CXX OBJCXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -25,6 +25,8 @@ add_library(sentinel_core STATIC
   src/core/fs_watcher.cpp
   src/core/dns_trust.cpp
   src/core/canary.cpp
+  src/core/persistence.cpp
+  src/core/posture.cpp
   src/core/engine.cpp
 )
 target_include_directories(sentinel_core PUBLIC ${CMAKE_SOURCE_DIR}/src)
@@ -47,6 +49,8 @@ add_executable(sentinel_tests
   tests/it_fs_watcher.cpp
   tests/it_dns_trust.cpp
   tests/it_canary.cpp
+  tests/it_persistence.cpp
+  tests/it_posture.cpp
 )
 target_link_libraries(sentinel_tests PRIVATE sentinel_core)
 target_include_directories(sentinel_tests PRIVATE ${CMAKE_SOURCE_DIR}/tests)
@@ -64,6 +68,9 @@ add_executable(MacSentinel MACOSX_BUNDLE
   src/app/main.mm
   src/app/notifier.mm
   src/app/status_bar.mm
+  src/app/ui_helpers.mm
+  src/app/inspector_view.mm
+  src/app/main_window.mm
 )
 target_link_libraries(MacSentinel PRIVATE sentinel_core
   "-framework AppKit"

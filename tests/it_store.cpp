@@ -55,3 +55,32 @@ TEST_CASE(store_prunes_old_events) {
     for (int i = 0; i < 1105; ++i) store.record_event(event);
     CHECK(store.event_count() <= static_cast<int64_t>(1100));
 }
+
+TEST_CASE(store_event_ids_and_rebaseline) {
+    const std::string dir = tf::make_temp_dir("sentinel-rebaseline");
+    Store store(dir + "/rebaseline.db");
+    for (int i = 0; i < 3; ++i) {
+        AlertEvent event;
+        event.kind = AlertKind::NetOutgoing;
+        event.title = "e" + std::to_string(i);
+        store.record_event(event);
+    }
+    const int64_t latest = store.latest_event_id();
+    CHECK(latest > 0);
+    auto recent = store.recent_events(1);
+    CHECK_EQ(recent.size(), static_cast<size_t>(1));
+    CHECK_EQ(recent.front().id, latest);
+    CHECK_EQ(recent.front().title, std::string("e2"));
+
+    store.mark_seen("net_out", "key");
+    store.set_meta("fs:/tmp/x", "abc");
+    store.set_meta("baseline_done", "1");
+    store.set_meta("last_ack_event_id", std::to_string(latest));
+
+    store.clear_baselines();
+    CHECK(!store.has_seen("net_out", "key"));
+    CHECK_EQ(store.get_meta("fs:/tmp/x"), std::string());
+    CHECK_EQ(store.get_meta("baseline_done"), std::string());
+    CHECK_EQ(store.get_meta("last_ack_event_id"), std::to_string(latest));
+    CHECK_EQ(store.event_count(), static_cast<int64_t>(3));
+}
